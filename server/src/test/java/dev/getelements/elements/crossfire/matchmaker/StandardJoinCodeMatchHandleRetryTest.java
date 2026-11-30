@@ -255,6 +255,21 @@ public class StandardJoinCodeMatchHandleRetryTest {
         @Override
         public boolean tryDeleteMultiMatch(final String matchId) { return false; }
 
+        @Override
+        public MultiMatch updateMultiMatchMetadata(final String multiMatchId, final java.util.Map<String, Object> metadata) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public MultiMatch addToMultiMatchMetadata(final String multiMatchId, final String key, final Object value) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public MultiMatch removeFromMultiMatchMetadata(final String multiMatchId, final String key, final Object value) {
+            throw new UnsupportedOperationException();
+        }
+
     }
 
     private static class TransactionStub implements Transaction {
