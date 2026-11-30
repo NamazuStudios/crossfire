@@ -1,5 +1,6 @@
 package dev.getelements.elements.crossfire.protocol.v1;
 
+import dev.getelements.elements.crossfire.api.HostOrchestrationStrategy;
 import dev.getelements.elements.crossfire.api.model.control.ControlMessage;
 import dev.getelements.elements.crossfire.api.model.error.ProtocolStateException;
 import dev.getelements.elements.crossfire.api.model.error.UnexpectedMessageException;
@@ -67,6 +68,28 @@ public class V1SignalingHandler implements SignalingHandler {
 
         final var matchId = match.getId();
         final var profileId = auth.profile().getId();
+
+        if (HostOrchestrationStrategy.HOST_PROFILE_ID.equals(profileId)) {
+            // The orchestrated host is not a match profile: never added to the roster, never
+            // re-added (the crossfire#32 heal does not apply to it). It connects through the
+            // host-identity path, which displaces any prior host connection.
+            final var subscription = getMatchSignalingService().connectAsHost(
+                    matchId,
+                    m -> session.getAsyncRemote().sendObject(m),
+                    e -> logger.error("Error in signaling for match {} host identity", matchId, e));
+            try {
+                final var updated = state.updateAndGet(s -> s.start(subscription, match, auth));
+                logger.info("Started signaling for match {} host identity", matchId);
+                if (TERMINATED.equals(updated.phase())) {
+                    subscription.unsubscribe();
+                }
+            } catch (final Exception ex) {
+                subscription.unsubscribe();
+                logger.error("Caught error while starting signaling for match {} host identity", matchId, ex);
+                throw ex;
+            }
+            return;
+        }
 
         try {
             joinSignaling(matchId, profileId);

@@ -517,6 +517,15 @@ public class MemoryMatchState {
 
                         reassignHostIfNecessary();
 
+                        // The orchestrated host's connection just dropped: give the strategy its
+                        // vacancy hook (re-issue a host key, promote a peer, or leave the match
+                        // hostless). Peer-host drops need no hook — selectHost above already
+                        // handles their promotion.
+                        if (HostOrchestrationStrategy.HOST_PROFILE_ID.equals(profileId)) {
+                            parameters.hostOrchestrationStrategy()
+                                    .onHostVacancy(parameters.matchId());
+                        }
+
                     } else {
                         parameters.onAllParticipantsDisconnected()
                                 .accept(MemoryMatchState.this);

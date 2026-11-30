@@ -50,6 +50,30 @@ public interface MatchSignalingService {
     boolean join(String matchId, String profileId);
 
     /**
+     * Connects the caller as the match's orchestrated host — the well-known host identity
+     * ({@link dev.getelements.elements.crossfire.api.HostOrchestrationStrategy#HOST_PROFILE_ID})
+     * — bypassing profile-roster membership (the orchestrated host is not a profile).
+     *
+     * This is the in-process path for server-side hosting: the Element that owns the match's
+     * matchmaking application configuration calls this directly, consuming and producing the
+     * match's signals without any external client. The externally-facing host-key handshake is
+     * the equivalent path for host connections coming from outside the process.
+     *
+     * The match has at most one live host connection: a new host connection displaces the
+     * previous one.
+     *
+     * @param matchId the match ID
+     * @param onMessage the message consumer
+     * @param onError the message error consumer
+     * @return the subscription for the host connection
+     */
+    Subscription connectAsHost(
+            String matchId,
+            Consumer<ProtocolMessage> onMessage,
+            Consumer<Throwable> onError
+    );
+
+    /**
      * Subscribes to updates with the supplied connection id, match id, profile id, and consumers. If this is the first
      * subscription, then it will immediately receive all backlogged messages. Only one {@link Subscription} may exist
      * at a time. Existing subscriptions

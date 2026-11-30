@@ -1,15 +1,22 @@
 package dev.getelements.elements.crossfire.protocol.v1;
 
+import dev.getelements.elements.crossfire.api.HostOrchestrationStrategy;
 import dev.getelements.elements.crossfire.api.JoinCodeMatchmakingAlgorithm;
 import dev.getelements.elements.crossfire.api.MatchmakingAlgorithm;
 import dev.getelements.elements.crossfire.api.model.Version;
+import dev.getelements.elements.crossfire.api.model.error.MatchDeletedException;
 import dev.getelements.elements.crossfire.api.model.error.MultiMatchConfigurationNotFoundException;
 import dev.getelements.elements.crossfire.api.model.error.UnexpectedMessageException;
 import dev.getelements.elements.crossfire.api.model.handshake.CreateHandshakeRequest;
 import dev.getelements.elements.crossfire.api.model.handshake.HandshakeRequest;
+import dev.getelements.elements.crossfire.api.model.handshake.HostHandshakeRequest;
 import dev.getelements.elements.crossfire.api.model.handshake.JoinCodeHandshakeRequest;
 import dev.getelements.elements.crossfire.protocol.ProtocolMessageHandler;
+import dev.getelements.elements.crossfire.service.HostOrchestrationStrategies;
 import dev.getelements.elements.sdk.model.application.MatchmakingApplicationConfiguration;
+import dev.getelements.elements.sdk.model.exception.ForbiddenException;
+import dev.getelements.elements.sdk.model.match.MultiMatchStatus;
+import dev.getelements.elements.sdk.model.profile.Profile;
 import jakarta.inject.Inject;
 import jakarta.websocket.Session;
 
@@ -18,6 +25,8 @@ import java.util.Optional;
 public class V11HandshakeHandler extends V1HandshakeHandler {
 
     private JoinCodeMatchmakingAlgorithm joinCodeMatchmakingAlgorithm;
+
+    private HostOrchestrationStrategy defaultHostOrchestrationStrategy;
 
     @Override
     protected V1HandshakeStateRecord initStateRecord() {
@@ -33,8 +42,74 @@ public class V11HandshakeHandler extends V1HandshakeHandler {
         switch (type) {
             case CREATE -> onCreateMessage(handler, session, (CreateHandshakeRequest) request);
             case JOIN_CODE -> onJoinCodeMessage(handler, session, (JoinCodeHandshakeRequest) request);
+            case HOST_KEY -> onHostKeyMessage(handler, session, (HostHandshakeRequest) request);
             default -> throw new UnexpectedMessageException("Unsupported handshake request type: " + request.getType());
         }
+    }
+
+    /**
+     * Handles a HOST_KEY handshake: the bearer connects as the match's orchestrated host — the
+     * well-known host identity — with no profile and no user session.
+     *
+     * The key binds itself to a match (its subject). The match is located by that subject, the
+     * match's own configured {@link HostOrchestrationStrategy} is resolved, and the strategy
+     * verifies the key (signature, expiry, match binding) — the only authority that could have
+     * issued keys for that match. On success the connection is established as the host identity,
+     * displacing any prior host connection (a match has at most one live host connection).
+     */
+    private void onHostKeyMessage(final ProtocolMessageHandler handler,
+                                  final Session session,
+                                  final HostHandshakeRequest request) {
+
+        final var matchIdOptional = HostKeyJwt.subjectOf(request.getHostKey());
+        if (matchIdOptional.isEmpty()) {
+            logger.warn("Host key handshake rejected: malformed key (no parseable subject).");
+            throw new ForbiddenException("Invalid host key.");
+        }
+
+        final var match = getMultiMatchDao().getMultiMatch(matchIdOptional.get());
+
+        if (MultiMatchStatus.ENDED.equals(match.getStatus())) {
+            throw new MatchDeletedException("Match is not active: %s".formatted(match.getId()));
+        }
+
+        final var applicationConfiguration = match.getConfiguration();
+
+        final var strategy = HostOrchestrationStrategies.resolve(
+                getClass(),
+                applicationConfiguration.getHostOrchestration(),
+                getDefaultHostOrchestrationStrategy());
+
+        if (!strategy.verifyHostKey(match.getId(), request.getHostKey())) {
+            logger.warn("Host key handshake rejected for match {}.", match.getId());
+            throw new ForbiddenException("Invalid host key.");
+        }
+
+        logger.info("Host key accepted for match {}; connecting bearer as the host identity.", match.getId());
+
+        final var hostProfile = new Profile();
+        hostProfile.setId(HostOrchestrationStrategy.HOST_PROFILE_ID);
+
+        final var authRecord = new ProtocolMessageHandler.AuthRecord(hostProfile, null);
+        state.updateAndGet(s -> s.authenticating());
+        state.updateAndGet(s -> s.authenticated(authRecord));
+
+        handler.authenticated(authRecord);
+
+        handler.matched(new ProtocolMessageHandler.MultiMatchRecord(
+                new ExistingMatchHandle(match, applicationConfiguration),
+                applicationConfiguration));
+
+    }
+
+    public HostOrchestrationStrategy getDefaultHostOrchestrationStrategy() {
+        return defaultHostOrchestrationStrategy;
+    }
+
+    @Inject
+    public void setDefaultHostOrchestrationStrategy(
+            final HostOrchestrationStrategy defaultHostOrchestrationStrategy) {
+        this.defaultHostOrchestrationStrategy = defaultHostOrchestrationStrategy;
     }
 
     private void onCreateMessage(final ProtocolMessageHandler handler,

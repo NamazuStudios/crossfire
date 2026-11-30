@@ -63,7 +63,11 @@ public class MemoryMatchSignalingService implements MatchSignalingService {
                 .stream()
                 .anyMatch(p -> p.getId().equals(signal.getProfileId()));
 
-        if (!exists) {
+        // The orchestrated host is not a match profile — its signals originate from the
+        // well-known host constant and are admitted by identity, not by roster membership.
+        final var isHostIdentity = HostOrchestrationStrategy.HOST_PROFILE_ID.equals(signal.getProfileId());
+
+        if (!exists && !isHostIdentity) {
             throw new ForbiddenException("Profile with id " + signal.getProfileId() + " does not exist");
         }
 
@@ -81,6 +85,8 @@ public class MemoryMatchSignalingService implements MatchSignalingService {
         final var match = getSignalableMatch(matchId);
         final var profiles = getMongoMultiMatchDao().getProfiles(match.getId());
 
+        final var isHostIdentity = HostOrchestrationStrategy.HOST_PROFILE_ID.equals(signal.getProfileId());
+
         final var senderExists = profiles
                 .stream()
                 .anyMatch(p -> p.getId().equals(signal.getProfileId()));
@@ -89,9 +95,12 @@ public class MemoryMatchSignalingService implements MatchSignalingService {
                 .stream()
                 .anyMatch(p -> p.getId().equals(signal.getRecipientProfileId()));
 
-        if (!senderExists) {
+        final var recipientIsHostIdentity =
+                HostOrchestrationStrategy.HOST_PROFILE_ID.equals(signal.getRecipientProfileId());
+
+        if (!senderExists && !isHostIdentity) {
             throw new ForbiddenException("Profile with id " + signal.getProfileId() + " does not exist");
-        } else if (!recipientExists) {
+        } else if (!recipientExists && !recipientIsHostIdentity) {
             throw new ForbiddenException("Recipient profile with id " + signal.getRecipientProfileId() + " does not exist");
         }
 
@@ -127,19 +136,31 @@ public class MemoryMatchSignalingService implements MatchSignalingService {
             final Consumer<Throwable> onError) {
 
         final var match = getSignalableMatch(matchId);
-        final var profiles = getMongoMultiMatchDao().getProfiles(match.getId());
 
-        final var exists = profiles
-                .stream()
-                .anyMatch(p -> p.getId().equals(profileId));
-
-        if (!exists)
-            throw new ForbiddenException("Profile " + profileId + " is not part of match " + matchId);
+        // The orchestrated host is not a match profile — it connects under the well-known host
+        // constant and is admitted by identity (key verification happened at the handshake; the
+        // in-process path is trusted Element code), not by roster membership.
+        if (!HostOrchestrationStrategy.HOST_PROFILE_ID.equals(profileId)) {
+            final var profiles = getMongoMultiMatchDao().getProfiles(match.getId());
+            final var exists = profiles
+                    .stream()
+                    .anyMatch(p -> p.getId().equals(profileId));
+            if (!exists)
+                throw new ForbiddenException("Profile " + profileId + " is not part of match " + matchId);
+        }
 
         return matches
                 .computeIfAbsent(match.getId(), id -> newMemoryMatchState(match))
                 .connect(profileId, onMessage, onError);
 
+    }
+
+    @Override
+    public Subscription connectAsHost(
+            final String matchId,
+            final Consumer<ProtocolMessage> onMessage,
+            final Consumer<Throwable> onError) {
+        return connect(matchId, HostOrchestrationStrategy.HOST_PROFILE_ID, onMessage, onError);
     }
 
     private MultiMatch getSignalableMatch(final String matchId) {
@@ -171,59 +192,10 @@ public class MemoryMatchSignalingService implements MatchSignalingService {
 
     private HostOrchestrationStrategy resolveHostOrchestrationStrategy(
             final MatchmakingApplicationConfiguration configuration) {
-
-        final var reference = configuration.getHostOrchestration();
-
-        if (reference == null) {
-            return defaultHostOrchestrationStrategy;
-        }
-
-        // Mirrors V1HandshakeHandler.algorithmFromConfiguration(): locate the named Element in the
-        // registry, resolve the service class from its own classloader, then get the (optionally
-        // named) service instance from the Element's service locator.
-        final var element = ElementRegistrySupplier
-                .getElementLocal(getClass())
-                .get()
-                .stream()
-                .filter(e -> e.getElementRecord().definition().name().endsWith(reference.getElementName()))
-                .findFirst()
-                .orElseThrow(() -> new InvalidConfigurationException(
-                        "No element found with name: " + reference.getElementName()));
-
-        final var type = resolveServiceType(element, reference);
-
-        return reference.getServiceName() == null
-                ? element.getServiceLocator().getInstance(type)
-                : element.getServiceLocator().getInstance(type, reference.getServiceName());
-
-    }
-
-    private Class<? extends HostOrchestrationStrategy> resolveServiceType(
-            final dev.getelements.elements.sdk.Element element,
-            final dev.getelements.elements.sdk.model.application.ElementServiceReference reference) {
-
-        final var typeName = reference.getServiceType();
-
-        if (typeName == null) {
-            return HostOrchestrationStrategy.class;
-        }
-
-        try {
-
-            final var type = element.getElementRecord().classLoader().loadClass(typeName);
-
-            if (HostOrchestrationStrategy.class.isAssignableFrom(type)) {
-                return (Class<? extends HostOrchestrationStrategy>) type;
-            }
-
-            logger.error("Host orchestration type {} is not assignable to HostOrchestrationStrategy. Using default.", typeName);
-
-        } catch (final ClassNotFoundException e) {
-            logger.error("Unable to load host orchestration type {}. Using default.", typeName, e);
-        }
-
-        return HostOrchestrationStrategy.class;
-
+        return HostOrchestrationStrategies.resolve(
+                getClass(),
+                configuration.getHostOrchestration(),
+                defaultHostOrchestrationStrategy);
     }
 
     private void endAndRemove(final String matchId) {

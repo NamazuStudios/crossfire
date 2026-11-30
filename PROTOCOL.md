@@ -136,6 +136,23 @@ The `JOIN_CODE` message is used to join an existing match using a join code. Thi
 **Sources**:
 * [JoinCodeHandshakeRequest.java](api/src/main/java/dev/getelements/elements/crossfire/api/model/handshake/JoinCodeHandshakeRequest.java)
 
+### `HOST_KEY` (Client to Server)
+
+The `HOST_KEY` message connects the bearer as a match's **orchestrated host** — the match's authority — without any profile or user session. Authentication is by a **host access key**: a signed JWT issued by the match's host orchestrator (typically the game's server-side Element) and bound to the match it authorizes.
+
+* `version` - *Required.* The version of the protocol the client is using.
+* `hostKey` - *Required.* The host access key. Verification is delegated to the match's configured `HostOrchestrationStrategy` (the only authority that could have issued keys for the match); the default peer-to-peer strategy rejects every key.
+
+On success the server MUST respond with a `MATCHED` message whose `profileId` is the **well-known host constant** (`000000000000000000000000` — `HostOrchestrationStrategy.HOST_PROFILE_ID`): a reserved identity meaning "the authority of this match", deliberately outside the real profile-id space. The connection is a full match participant under that identity: it receives the signal replay, may be addressed via the constant, and its own signals originate from the constant. Peer hosts (a real profile holding the host role) are unaffected — their `HOST` broadcasts keep the bare profile id, so clients distinguish the two by value.
+
+**Invariant:** a match has at most one live host connection. A new `HOST_KEY` handshake (or in-process host connection) **displaces** the prior host connection, which receives a duplicate-connection error. When the host connection drops, the match's strategy is notified via `onHostVacancy` (re-issue a key, promote a peer, or leave the match hostless).
+
+The orchestrated host is **not a profile and not necessarily a player**: it never joins the match's profile roster and consumes no `maxProfiles` slot. Server-side hosting is also available in-process via `MatchSignalingService.connectAsHost(...)` — Element code connects as the host identity directly, with no key (the key scheme is the equivalent path for host connections arriving from outside the process).
+
+**Sources**:
+* [HostHandshakeRequest.java](api/src/main/java/dev/getelements/elements/crossfire/api/model/handshake/HostHandshakeRequest.java)
+* [HostOrchestrationStrategy.java](api/src/main/java/dev/getelements/elements/crossfire/api/HostOrchestrationStrategy.java)
+
 ## Signaling
 
 Signaling messages begin immediately after the handshake process is complete. These messages are used to facilitate the exchange of WebRTC signaling data between clients in a match. The server acts as a relay for these messages, forwarding them to the appropriate participants in the match.

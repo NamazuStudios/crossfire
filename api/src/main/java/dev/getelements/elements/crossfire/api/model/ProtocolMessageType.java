@@ -43,6 +43,14 @@ public enum ProtocolMessageType {
     CREATE(HANDSHAKE, CreateHandshakeRequest.class, V_1_1),
 
     /**
+     * Indicates a request to connect as a match's orchestrated host, authenticated by a host
+     * access key issued by the match's host orchestrator. On successful verification the bearer
+     * connects as the well-known host identity (HostOrchestrationStrategy.HOST_PROFILE_ID) —
+     * no profile, no user session. Displaces any prior host connection for the match.
+     */
+    HOST_KEY(HANDSHAKE, HostHandshakeRequest.class, V_1_1),
+
+    /**
      * Indicates the request is to join a match. The server will select the specific match.
      */
     CREATED(HANDSHAKE, CreatedHandshakeResponse.class, V_1_1),
