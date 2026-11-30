@@ -4,7 +4,7 @@ import dev.getelements.elements.crossfire.api.model.ProtocolMessage;
 import dev.getelements.elements.crossfire.api.model.ProtocolMessageType;
 import dev.getelements.elements.crossfire.api.model.signal.BroadcastSignal;
 import dev.getelements.elements.crossfire.service.MemoryMatchState;
-import dev.getelements.elements.sdk.ElementRegistry;
+import dev.getelements.elements.crossfire.service.PeerToPeerHostOrchestrationStrategy;
 import dev.getelements.elements.sdk.Subscription;
 import org.testng.annotations.BeforeMethod;
 import org.testng.annotations.Test;
@@ -51,7 +51,7 @@ public class MemoryMatchStateSignalsTest {
         state = new MemoryMatchState(new MemoryMatchState.Parameters(
                 MATCH_ID,
                 256,
-                (ElementRegistry) null,
+                new PeerToPeerHostOrchestrationStrategy(),
                 match -> allLeft.add(match),
                 match -> allDisconnected.add(match)
         ));
