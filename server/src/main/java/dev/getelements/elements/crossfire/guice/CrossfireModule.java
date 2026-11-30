@@ -43,6 +43,7 @@ public class  CrossfireModule extends PrivateModule {
         expose(JoinCodeMatchmakingAlgorithm.class).annotatedWith(named(SimpleJoinCodeMatchmakingAlgorithm.NAME));
         expose(HostOrchestrationStrategy.class);
         expose(HostOrchestrationStrategy.class).annotatedWith(named(PeerToPeerHostOrchestrationStrategy.NAME));
+        expose(HostOrchestrationStrategy.class).annotatedWith(named(KeyedHostOrchestrationStrategy.NAME));
 
         bind(Pinger.class)
                 .to(StandardPinger.class);
