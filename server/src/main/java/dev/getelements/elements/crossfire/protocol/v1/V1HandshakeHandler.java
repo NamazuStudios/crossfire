@@ -33,7 +33,7 @@ import static dev.getelements.elements.sdk.service.Constants.UNSCOPED;
 
 public abstract class V1HandshakeHandler implements HandshakeHandler {
 
-    private static final Logger logger = LoggerFactory.getLogger(V1HandshakeHandler.class);
+    protected static final Logger logger = LoggerFactory.getLogger(V1HandshakeHandler.class);
 
     protected final AtomicReference<V1HandshakeStateRecord> state = new AtomicReference<>(initStateRecord());
 
@@ -99,7 +99,7 @@ public abstract class V1HandshakeHandler implements HandshakeHandler {
                 .filter(e -> e.getElementRecord().definition().name().endsWith(matchmaker.getElementName()))
                 .findFirst();
 
-        if (elementOptional.isPresent()) {
+        if (elementOptional.isEmpty()) {
 
             logger.warn("Unable to find element with name {}.", matchmaker.getElementName());
 

@@ -17,6 +17,7 @@ import dev.getelements.elements.crossfire.protocol.v1.V1SignalingHandler;
 import dev.getelements.elements.crossfire.service.ControlService;
 import dev.getelements.elements.crossfire.service.MatchSignalingService;
 import dev.getelements.elements.crossfire.service.MemoryMatchSignalingService;
+import dev.getelements.elements.crossfire.service.KeyedHostOrchestrationStrategy;
 import dev.getelements.elements.crossfire.service.PeerToPeerHostOrchestrationStrategy;
 import dev.getelements.elements.crossfire.service.StandardControlService;
 import jakarta.validation.Validation;
@@ -56,6 +57,10 @@ public class  CrossfireModule extends PrivateModule {
         bind(HostOrchestrationStrategy.class)
                 .annotatedWith(named(PeerToPeerHostOrchestrationStrategy.NAME))
                 .to(PeerToPeerHostOrchestrationStrategy.class);
+
+        bind(HostOrchestrationStrategy.class)
+                .annotatedWith(named(KeyedHostOrchestrationStrategy.NAME))
+                .to(KeyedHostOrchestrationStrategy.class);
 
         bind(ControlService.class)
                 .to(StandardControlService.class);
