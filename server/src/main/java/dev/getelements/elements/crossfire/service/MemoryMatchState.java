@@ -295,6 +295,17 @@ public class MemoryMatchState {
             try (var mon = Monitor.enter(write)) {
                 if (sessionStates.remove(profileId) != null) {
 
+                    // The remaining participants have no other way to learn that this
+                    // participant left — without this signal their rosters never shrink
+                    // (SIGNAL_LEAVE is specified by PROTOCOL.md but was never emitted).
+                    // The leaver's own SessionState is already removed from the map, so
+                    // doPublish cannot deliver the signal back to them.
+                    if (!sessionStates.isEmpty()) {
+                        final var leave = new LeaveBroadcastSignal();
+                        leave.setProfileId(profileId);
+                        doPublish(leave);
+                    }
+
                     if (sessionStates.isEmpty()) {
                         getParameters().onAllParticipantsLeft().accept(MemoryMatchState.this);
                     }
@@ -441,10 +452,23 @@ public class MemoryMatchState {
                 requireNonNull(onMessage, "onMessage cannot be null");
 
                 final var updated = subscription.updateAndGet(existing -> {
-                    if (existing == null)
-                        return new SubscriptionRecord(onMessage, onError, this::disconnectCleanly);
-                    else
+                    if (existing == null) {
+
+                        // The unsubscribe path is guarded by record identity (the
+                        // compareAndSet in disconnectCleanly), so a late unsubscribe from
+                        // a REPLACED connection (duplicate connect) cannot tear down the
+                        // newer subscription's outbox or end the match.
+                        final var reference = new AtomicReference<SubscriptionRecord>();
+                        final var record = new SubscriptionRecord(
+                                onMessage,
+                                onError,
+                                () -> disconnectCleanly(reference.get()));
+                        reference.set(record);
+                        return record;
+
+                    } else {
                         throw new IllegalStateException("Subscription already exists. Did you forget to disconnect the old subscription first?");
+                    }
                 });
 
                 return updated.subscription();
@@ -452,36 +476,50 @@ public class MemoryMatchState {
             }
 
             /**
-             * Cleanly disconnects the current subscription and clears it from this session state. Clean disconnects
+             * Cleanly disconnects the given subscription and clears it from this session state. Clean disconnects
              * do not drive any sort of error of the existing subscription because we assume that the client is
              * explicitly disconnecting.
+             *
+             * Guarded by record identity: only the subscription which is still current may disconnect. A late
+             * unsubscribe from a replaced connection (a duplicate connect for the same profile) must not clear
+             * the newer subscription's outbox, emit disconnect signals, or tear down the match.
              */
-            private void disconnectCleanly() {
+            private void disconnectCleanly(final SubscriptionRecord expected) {
 
                 // This is protected by the outer write lock because we essentially call it directly from the
                 // calling code in MemoryMatchBacklog.connect() method as the subscription's onUnsubscribe handler.
 
                 try (var mon = Monitor.enter(write)) {
 
+                    if (!subscription.compareAndSet(expected, null)) {
+                        logger.debug("Stale unsubscribe for profileId {} (replaced by a newer connection); ignoring.", profileId);
+                        return;
+                    }
+
                     session.clear();
 
-                    final var existing = subscription.getAndSet(null);
+                    // Peers have no other way to learn that this participant dropped —
+                    // without this signal their rosters never shrink (DISCONNECT is
+                    // specified by PROTOCOL.md but was never emitted). The disconnecting
+                    // session's own subscription reference was cleared above, so
+                    // doPublish cannot deliver the signal back to it. Skipped when no
+                    // other live connection remains — the match is about to end and
+                    // there is nobody left to tell.
+                    final var hasConnections = sessionStates.values()
+                            .stream()
+                            .anyMatch(s -> s.subscription.get() != null);
 
-                    if (existing == null) {
-                        logger.debug("No existing subscription to disconnect for profileId {}.", profileId);
+                    if (hasConnections) {
+
+                        final var disconnect = new DisconnectBroadcastSignal();
+                        disconnect.setProfileId(profileId);
+                        doPublish(disconnect);
+
+                        reassignHostIfNecessary();
+
                     } else {
-
-                        final var hasConnections = sessionStates.values()
-                                .stream()
-                                .anyMatch(s -> s.subscription.get() != null);
-
-                        if (hasConnections) {
-                            reassignHostIfNecessary();
-                        } else {
-                            parameters.onAllParticipantsDisconnected()
-                                    .accept(MemoryMatchState.this);
-                        }
-
+                        parameters.onAllParticipantsDisconnected()
+                                .accept(MemoryMatchState.this);
                     }
 
                 }
