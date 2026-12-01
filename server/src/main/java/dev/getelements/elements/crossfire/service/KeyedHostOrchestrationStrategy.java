@@ -28,14 +28,14 @@ import javax.crypto.spec.SecretKeySpec;
  * act as the match's authority, including none at all when the orchestrator hosts server-side
  * via {@link MatchSignalingService#connectAsHost}).
  *
- * <h3>Key format</h3>
+ * <b>Key format</b>
  * A compact JWS: base64url(header).base64url(claims).base64url(signature).
  * Supported algorithms: <b>HS256</b> (shared secret) and <b>RS256</b> (RSA public key).
  * Required claims: {@code sub} (the match ID the key is valid for), {@code role} ("host"),
  * and {@code exp} (epoch seconds). A key is valid for exactly one match — presenting it against
  * any other match fails verification.
  *
- * <h3>Configuration (Element attributes)</h3>
+ * <b>Configuration (Element attributes)</b>
  * <ul>
  *   <li>{@link #SECRET} — HS256 shared secret (Base64 or raw).</li>
  *   <li>{@link #PUBLIC_KEY_PEM} — RS256 public key, PEM (X.509 SubjectPublicKeyInfo).</li>
