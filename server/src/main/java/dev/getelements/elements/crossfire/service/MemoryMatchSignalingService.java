@@ -10,6 +10,7 @@ import dev.getelements.elements.sdk.ElementRegistrySupplier;
 import dev.getelements.elements.sdk.Subscription;
 import dev.getelements.elements.sdk.annotation.ElementDefaultAttribute;
 import dev.getelements.elements.sdk.annotation.ElementEventConsumer;
+import dev.getelements.elements.sdk.annotation.ElementServiceExport;
 import dev.getelements.elements.sdk.annotation.ElementServiceReference;
 import dev.getelements.elements.sdk.dao.MultiMatchDao;
 import dev.getelements.elements.sdk.model.application.MatchmakingApplicationConfiguration;
@@ -30,6 +31,15 @@ import java.util.function.Consumer;
 import static dev.getelements.elements.sdk.dao.MultiMatchDao.MULTI_MATCH_DELETED;
 import static dev.getelements.elements.sdk.model.match.MultiMatchStatus.ENDED;
 
+/**
+ * The export lives HERE (on the implementation, in this element's scanned
+ * classpath) rather than on the interface: the interface moved to the crossfire
+ * API module so other Elements can see the type, and the annotation scanner
+ * covers only this element's own classes — an @ElementServiceExport on the
+ * interface (in the api jar) is invisible to it. Same pattern as
+ * KeyedHostOrchestrationStrategy exporting the api's HostOrchestrationStrategy.
+ */
+@ElementServiceExport(MatchSignalingService.class)
 public class MemoryMatchSignalingService implements MatchSignalingService {
 
     private static final Logger logger = LoggerFactory.getLogger(MemoryMatchSignalingService.class);
@@ -194,8 +204,28 @@ public class MemoryMatchSignalingService implements MatchSignalingService {
             final MatchmakingApplicationConfiguration configuration) {
         return HostOrchestrationStrategies.resolve(
                 getClass(),
-                configuration.getHostOrchestration(),
+                (dev.getelements.elements.sdk.model.application.ElementServiceReference) hostOrchestrationOf(configuration),
                 defaultHostOrchestrationStrategy);
+    }
+
+    /**
+     * Reads the configuration's host-orchestration reference reflectively: the
+     * {@code getHostOrchestration()} accessor only exists on Elements 3.9.2+ SDK
+     * models, and crossfire 1.1.7 can otherwise be deployed on an older runtime
+     * (where a hard call site is a {@link NoSuchMethodError} that kills the
+     * signaling join). On such runtimes there is no orchestration to resolve —
+     * return null and fall back to the default peer-to-peer strategy.
+     */
+    private Object hostOrchestrationOf(final MatchmakingApplicationConfiguration configuration) {
+        try {
+            final var method = MatchmakingApplicationConfiguration.class.getMethod("getHostOrchestration");
+            return method.invoke(configuration);
+        } catch (final NoSuchMethodException notOnThisRuntime) {
+            logger.debug("This runtime's SDK predates host orchestration - using the default host strategy.");
+            return null;
+        } catch (final ReflectiveOperationException e) {
+            throw new IllegalStateException("Could not read hostOrchestration from the match configuration.", e);
+        }
     }
 
     private void endAndRemove(final String matchId) {

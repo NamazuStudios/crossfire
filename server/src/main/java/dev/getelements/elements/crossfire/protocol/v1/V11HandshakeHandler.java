@@ -75,9 +75,25 @@ public class V11HandshakeHandler extends V1HandshakeHandler {
 
         final var applicationConfiguration = match.getConfiguration();
 
+        // Reflective for the same pre-3.9.2-runtime reason as
+        // MemoryMatchSignalingService.hostOrchestrationOf: the accessor does not
+        // exist on older SDK models, and this handler is the HOST_KEY path —
+        // unavailable there anyway (no orchestration reference to verify against).
+        final Object hostOrchestrationReference;
+        try {
+            hostOrchestrationReference = applicationConfiguration
+                    .getClass()
+                    .getMethod("getHostOrchestration")
+                    .invoke(applicationConfiguration);
+        } catch (final NoSuchMethodException notOnThisRuntime) {
+            throw new ForbiddenException("This runtime does not support the profileless host handshake.");
+        } catch (final ReflectiveOperationException e) {
+            throw new IllegalStateException("Could not read hostOrchestration from the match configuration.", e);
+        }
+
         final var strategy = HostOrchestrationStrategies.resolve(
                 getClass(),
-                applicationConfiguration.getHostOrchestration(),
+                (dev.getelements.elements.sdk.model.application.ElementServiceReference) hostOrchestrationReference,
                 getDefaultHostOrchestrationStrategy());
 
         if (!strategy.verifyHostKey(match.getId(), request.getHostKey())) {
