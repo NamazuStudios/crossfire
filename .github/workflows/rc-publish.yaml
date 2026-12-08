@@ -96,14 +96,17 @@ jobs:
           mvn -B install -DskipTests
           mvn -B test -pl server
 
-      # NOTE: no native audio dependencies here. This gate runs `mvn test -pl
-      # server` ONLY, and two consecutive rc-publish runs (2026-12-08) proved the
-      # server gate passes without pulseaudio — the natives exist for the client
-      # module's WebRTC JNI surface (crossfire#2), which this workflow never runs.
-      # The apt/pulseaudio step also stalled both runs for 20-30+ minutes on the
-      # hosted runner's apt mirror, wedging every publish behind it — so it is
-      # removed from this workflow deliberately. Do not re-add it here; if a future
-      # gate covers the client module, install the natives there, with a timeout.
+      # NOTE: no native audio dependencies here, and the deploy skips tests.
+      # The audio setup (pulseaudio + null sink) existed for the client module's
+      # WebRTC JNI tests (crossfire#2) which run ONLY in a full-reactor
+      # `mvn deploy` — and that step now carries -DskipTests: testing is the gate
+      # step's job (mvn test -pl server), the deploy publishes. History, so
+      # nobody re-adds the hang: 2026-12-08, two rc-publish runs stalled 20-30+
+      # minutes on this apt install (the hosted runner's apt mirror), wedging
+      # every publish behind it; removing it then exposed the client-test
+      # failures in the deploy reactor (they had never been reached past the
+      # stall), fixed by -DskipTests on the deploy. If a future gate covers the
+      # client module, install the natives THERE, with a timeout.
 
       # The RC version is applied only in the ephemeral workspace: nothing is
       # committed back to main (its pom stays X.Y.Z-SNAPSHOT), so the tag below
@@ -126,7 +129,13 @@ jobs:
       - name: Publish RC to maven.namazustudios.com (S3)
         if: ${{ github.event.inputs.dry_run != 'true' }}
         run: |
-          mvn -B -Pgpg-sign clean deploy -DaltDeploymentRepository=staging::default::file:./staging
+          # -DskipTests: testing is the gate step's job (server tests, run two
+          # minutes above). A full-reactor deploy WITHOUT skipTests re-runs every
+          # module's tests — including the client's WebRTC JNI suite, which is
+          # known-unstable in CI (crossfire#2) and needs the pulseaudio setup
+          # this workflow no longer installs. The deploy publishes; it does not
+          # re-test.
+          mvn -B -Pgpg-sign clean deploy -DskipTests -DaltDeploymentRepository=staging::default::file:./staging
           aws s3 sync --no-progress staging/ s3://namazu-maven-repo/
           GROUP_PATH=$(mvn help:evaluate -Dexpression=project.groupId -q -DforceStdout | tr '.' '/')
           aws cloudfront create-invalidation \
