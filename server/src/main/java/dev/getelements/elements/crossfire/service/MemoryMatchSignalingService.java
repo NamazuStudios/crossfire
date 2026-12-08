@@ -215,6 +215,33 @@ public class MemoryMatchSignalingService implements MatchSignalingService {
      * (where a hard call site is a {@link NoSuchMethodError} that kills the
      * signaling join). On such runtimes there is no orchestration to resolve —
      * return null and fall back to the default peer-to-peer strategy.
+     *
+     * <p>WHY REFLECTION (and not, say, catching the linkage error): the reflective
+     * lookup <em>prevents the linkage from ever being attempted</em>. A direct call
+     * site fails with {@link NoSuchMethodError} — an {@link Error} from the JVM's
+     * lazy linker, thrown mid-invocation on whatever thread made the call (on
+     * 3.9.0 that was a Jetty WebSocket flusher, so guests saw a dead socket / 1011
+     * instead of an error). {@code Class.getMethod()} instead throws the ordinary,
+     * checked {@link NoSuchMethodException} <em>before</em> any invocation: we ask
+     * whether this runtime has the method, and "no" is a predictable answer, not a
+     * crash. Returning null on a method-less runtime is also semantically exact,
+     * not a swallowed failure: a model without the field can never carry an
+     * orchestration reference, so the default peer-to-peer host strategy is the
+     * only correct answer there.</p>
+     *
+     * <p>The {@code (ElementServiceReference)} cast at the call site is the one
+     * place the possibly-absent <em>type</em> is touched, deliberately: a
+     * {@code checkcast} on a null operand always succeeds without resolving the
+     * class (JVM spec carve-out), so a null from this method never triggers class
+     * loading on runtimes lacking {@code ElementServiceReference} itself.</p>
+     *
+     * <p><strong>REMOVE THIS when the supported Elements floor reaches
+     * 3.9.2-rc-7</strong> (or whichever release makes {@code hostOrchestration}
+     * universal across deployments crossfire ships into): delete this method and
+     * call {@code configuration.getHostOrchestration()} directly at the call
+     * site, and let the compiler's NoSuchMethodError-if-skew be the loud, early
+     * failure it was always meant to be. This compatibility shim is tracked as
+     * temporary on purpose — do not build on it.</p>
      */
     private Object hostOrchestrationOf(final MatchmakingApplicationConfiguration configuration) {
         try {

@@ -75,10 +75,15 @@ public class V11HandshakeHandler extends V1HandshakeHandler {
 
         final var applicationConfiguration = match.getConfiguration();
 
-        // Reflective for the same pre-3.9.2-runtime reason as
-        // MemoryMatchSignalingService.hostOrchestrationOf: the accessor does not
-        // exist on older SDK models, and this handler is the HOST_KEY path —
-        // unavailable there anyway (no orchestration reference to verify against).
+        // Reflective for the same pre-3.9.2-runtime reason (and with the same
+        // REMOVE-THIS-WHEN-THE-FLOOR-IS-3.9.2 note) as
+        // MemoryMatchSignalingService.hostOrchestrationOf — see that method's doc
+        // for the full rationale. Short version: the accessor does not exist on
+        // older SDK models, and a hard call site is a NoSuchMethodError thrown
+        // mid-invocation on this WebSocket handler's thread — a dead host socket
+        // instead of an error. Here, unlike the signaling path, a method-less
+        // runtime refuses outright: this is the HOST_KEY path, and no strategy
+        // could ever be configured there to verify a key against.
         final Object hostOrchestrationReference;
         try {
             hostOrchestrationReference = applicationConfiguration
