@@ -96,13 +96,14 @@ jobs:
           mvn -B install -DskipTests
           mvn -B test -pl server
 
-      - name: Install native dependencies
-        if: ${{ github.event.inputs.dry_run != 'true' }}
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libpulse0 pulseaudio
-          pulseaudio --start --exit-idle-time=-1
-          pactl load-module module-null-sink
+      # NOTE: no native audio dependencies here. This gate runs `mvn test -pl
+      # server` ONLY, and two consecutive rc-publish runs (2026-12-08) proved the
+      # server gate passes without pulseaudio — the natives exist for the client
+      # module's WebRTC JNI surface (crossfire#2), which this workflow never runs.
+      # The apt/pulseaudio step also stalled both runs for 20-30+ minutes on the
+      # hosted runner's apt mirror, wedging every publish behind it — so it is
+      # removed from this workflow deliberately. Do not re-add it here; if a future
+      # gate covers the client module, install the natives there, with a timeout.
 
       # The RC version is applied only in the ephemeral workspace: nothing is
       # committed back to main (its pom stays X.Y.Z-SNAPSHOT), so the tag below
