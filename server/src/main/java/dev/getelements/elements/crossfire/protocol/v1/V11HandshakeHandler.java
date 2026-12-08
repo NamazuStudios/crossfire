@@ -75,9 +75,30 @@ public class V11HandshakeHandler extends V1HandshakeHandler {
 
         final var applicationConfiguration = match.getConfiguration();
 
+        // Reflective for the same pre-3.9.2-runtime reason (and with the same
+        // REMOVE-THIS-WHEN-THE-FLOOR-IS-3.9.2 note) as
+        // MemoryMatchSignalingService.hostOrchestrationOf — see that method's doc
+        // for the full rationale. Short version: the accessor does not exist on
+        // older SDK models, and a hard call site is a NoSuchMethodError thrown
+        // mid-invocation on this WebSocket handler's thread — a dead host socket
+        // instead of an error. Here, unlike the signaling path, a method-less
+        // runtime refuses outright: this is the HOST_KEY path, and no strategy
+        // could ever be configured there to verify a key against.
+        final Object hostOrchestrationReference;
+        try {
+            hostOrchestrationReference = applicationConfiguration
+                    .getClass()
+                    .getMethod("getHostOrchestration")
+                    .invoke(applicationConfiguration);
+        } catch (final NoSuchMethodException notOnThisRuntime) {
+            throw new ForbiddenException("This runtime does not support the profileless host handshake.");
+        } catch (final ReflectiveOperationException e) {
+            throw new IllegalStateException("Could not read hostOrchestration from the match configuration.", e);
+        }
+
         final var strategy = HostOrchestrationStrategies.resolve(
                 getClass(),
-                applicationConfiguration.getHostOrchestration(),
+                (dev.getelements.elements.sdk.model.application.ElementServiceReference) hostOrchestrationReference,
                 getDefaultHostOrchestrationStrategy());
 
         if (!strategy.verifyHostKey(match.getId(), request.getHostKey())) {

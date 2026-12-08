@@ -10,6 +10,7 @@ import dev.getelements.elements.sdk.ElementRegistrySupplier;
 import dev.getelements.elements.sdk.Subscription;
 import dev.getelements.elements.sdk.annotation.ElementDefaultAttribute;
 import dev.getelements.elements.sdk.annotation.ElementEventConsumer;
+import dev.getelements.elements.sdk.annotation.ElementServiceExport;
 import dev.getelements.elements.sdk.annotation.ElementServiceReference;
 import dev.getelements.elements.sdk.dao.MultiMatchDao;
 import dev.getelements.elements.sdk.model.application.MatchmakingApplicationConfiguration;
@@ -30,6 +31,15 @@ import java.util.function.Consumer;
 import static dev.getelements.elements.sdk.dao.MultiMatchDao.MULTI_MATCH_DELETED;
 import static dev.getelements.elements.sdk.model.match.MultiMatchStatus.ENDED;
 
+/**
+ * The export lives HERE (on the implementation, in this element's scanned
+ * classpath) rather than on the interface: the interface moved to the crossfire
+ * API module so other Elements can see the type, and the annotation scanner
+ * covers only this element's own classes — an @ElementServiceExport on the
+ * interface (in the api jar) is invisible to it. Same pattern as
+ * KeyedHostOrchestrationStrategy exporting the api's HostOrchestrationStrategy.
+ */
+@ElementServiceExport(MatchSignalingService.class)
 public class MemoryMatchSignalingService implements MatchSignalingService {
 
     private static final Logger logger = LoggerFactory.getLogger(MemoryMatchSignalingService.class);
@@ -194,8 +204,55 @@ public class MemoryMatchSignalingService implements MatchSignalingService {
             final MatchmakingApplicationConfiguration configuration) {
         return HostOrchestrationStrategies.resolve(
                 getClass(),
-                configuration.getHostOrchestration(),
+                (dev.getelements.elements.sdk.model.application.ElementServiceReference) hostOrchestrationOf(configuration),
                 defaultHostOrchestrationStrategy);
+    }
+
+    /**
+     * Reads the configuration's host-orchestration reference reflectively: the
+     * {@code getHostOrchestration()} accessor only exists on Elements 3.9.2+ SDK
+     * models, and crossfire 1.1.7 can otherwise be deployed on an older runtime
+     * (where a hard call site is a {@link NoSuchMethodError} that kills the
+     * signaling join). On such runtimes there is no orchestration to resolve —
+     * return null and fall back to the default peer-to-peer strategy.
+     *
+     * <p>WHY REFLECTION (and not, say, catching the linkage error): the reflective
+     * lookup <em>prevents the linkage from ever being attempted</em>. A direct call
+     * site fails with {@link NoSuchMethodError} — an {@link Error} from the JVM's
+     * lazy linker, thrown mid-invocation on whatever thread made the call (on
+     * 3.9.0 that was a Jetty WebSocket flusher, so guests saw a dead socket / 1011
+     * instead of an error). {@code Class.getMethod()} instead throws the ordinary,
+     * checked {@link NoSuchMethodException} <em>before</em> any invocation: we ask
+     * whether this runtime has the method, and "no" is a predictable answer, not a
+     * crash. Returning null on a method-less runtime is also semantically exact,
+     * not a swallowed failure: a model without the field can never carry an
+     * orchestration reference, so the default peer-to-peer host strategy is the
+     * only correct answer there.</p>
+     *
+     * <p>The {@code (ElementServiceReference)} cast at the call site is the one
+     * place the possibly-absent <em>type</em> is touched, deliberately: a
+     * {@code checkcast} on a null operand always succeeds without resolving the
+     * class (JVM spec carve-out), so a null from this method never triggers class
+     * loading on runtimes lacking {@code ElementServiceReference} itself.</p>
+     *
+     * <p><strong>REMOVE THIS when the supported Elements floor reaches
+     * 3.9.2-rc-7</strong> (or whichever release makes {@code hostOrchestration}
+     * universal across deployments crossfire ships into): delete this method and
+     * call {@code configuration.getHostOrchestration()} directly at the call
+     * site, and let the compiler's NoSuchMethodError-if-skew be the loud, early
+     * failure it was always meant to be. This compatibility shim is tracked as
+     * temporary on purpose — do not build on it.</p>
+     */
+    private Object hostOrchestrationOf(final MatchmakingApplicationConfiguration configuration) {
+        try {
+            final var method = MatchmakingApplicationConfiguration.class.getMethod("getHostOrchestration");
+            return method.invoke(configuration);
+        } catch (final NoSuchMethodException notOnThisRuntime) {
+            logger.debug("This runtime's SDK predates host orchestration - using the default host strategy.");
+            return null;
+        } catch (final ReflectiveOperationException e) {
+            throw new IllegalStateException("Could not read hostOrchestration from the match configuration.", e);
+        }
     }
 
     private void endAndRemove(final String matchId) {
